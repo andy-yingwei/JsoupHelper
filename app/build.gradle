@@ -1,0 +1,45 @@
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace 'com.example.myjsouphelper'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.example.myjsouphelper"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+
+    implementation libs.appcompat
+    implementation libs.material
+    testImplementation libs.junit
+    androidTestImplementation libs.ext.junit
+    androidTestImplementation libs.espresso.core
+
+    // Jsoup用于分析网页
+    implementation 'org.jsoup:jsoup:1.22.1'
+    // 新增（HTTP 层）
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // 可选（调试用，强烈建议）
+    implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
+}
