@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -19,34 +20,46 @@ import okhttp3.ResponseBody;
 
 /**
  * OkHttp 文档请求执行器（请求层核心）
-
+ *
  * ===========================================================================
  * 核心职责说明
  * ===========================================================================
  * 1) 使用 OkHttp 执行 HTTP / HTTPS 请求
- * 2) 管理 Header / Cookie / UA / 代理 / 超时
+ * 2) 管理 Header / Cookie / UA / 超时
  * 3) 执行重试策略（由 RetryConfig 控制）
  * 4) 将服务器下发的新 Cookie 自动写回业务层 cookieMap
- * 5) 返回原始 HTML 字符串（不解析）
-
+ * 5) 返回解析后的 Document（Jsoup.parse）
+ *
  * ===========================================================================
  * 设计约束（必须遵守）
  * ===========================================================================
  * - 不依赖 Jsoup 的任何网络 API（如 Jsoup.connect）
- * - 不直接返回 Document
- * - 不操作 UI 线程
  * - 所有异常统一包装后抛出
-
+ *
  * ===========================================================================
- * Jsoup 版本说明
+ * Jsoup 行为对齐说明（非常重要）
  * ===========================================================================
- * - 本类完全不依赖 Jsoup 1.22.1 的网络能力
- * - 仅由 JsoupDocumentHelper 调用 Jsoup.parse(html)
-
+ * 本实现刻意对齐 Jsoup.connect() 的以下行为：
+ *
+ * 1. ignoreHttpErrors = true
+ *    - 即使返回 403 / 406 / 429，仍然继续读取 body
+ *
+ * 2. ignoreContentType = true
+ *    - 不校验 Content-Type，任何响应都交给 Jsoup 解析
+ *
+ * 3. 超时由 OkHttp 客户端统一控制
+ *
+ * ===========================================================================
+ * Debug Header 打印说明
+ * ===========================================================================
+ * - Header 打印由 GlobalConfig#isDebugHeaders() 统一控制
+ * - 支持运行时热更新
+ * - 关闭时无日志、无性能损耗
+ *
  * ===========================================================================
  *
  * @author 开发者
- * @version 2.0.0
+ * @version 2.3.0（运行时 Debug Header 开关）
  */
 public class OkHttpDocumentFetcher {
 
@@ -59,7 +72,7 @@ public class OkHttpDocumentFetcher {
     /** OkHttp 客户端实例 */
     private volatile OkHttpClient client;
 
-    /** 全局配置 */
+    /** 全局配置（含 debugHeaders 开关） */
     private volatile GlobalConfig globalConfig;
 
     /**
@@ -104,17 +117,7 @@ public class OkHttpDocumentFetcher {
     }
 
     /**
-     * 执行 HTTP 请求并返回 HTML
-     *
-     * @param url         请求地址
-     * @param headers     请求头
-     * @param cookies     业务层 cookieMap
-     * @param data        表单数据（POST）
-     * @param reqConfig   请求配置
-     * @param retryConfig 重试配置
-     * @param method      GET / POST
-     * @return 原始 HTML 字符串
-     * @throws Exception 网络或解析异常
+     * 执行 HTTP 请求并返回 Document
      */
     public Document fetch(
             String url,
@@ -134,11 +137,21 @@ public class OkHttpDocumentFetcher {
                         url, headers, cookies, data, reqConfig, method
                 );
 
+                // ============================================================
+                // Debug：打印真实 Request Header
+                // ============================================================
+                if (isDebugHeaders()) {
+                    logRequestHeaders(request);
+                }
+
                 Call call = client.newCall(request);
                 Response response = call.execute();
 
-                if (!response.isSuccessful()) {
-                    throw new IOException("HTTP " + response.code());
+                // ============================================================
+                // Debug：打印 Response Code + Header
+                // ============================================================
+                if (isDebugHeaders()) {
+                    logResponseHeaders(response);
                 }
 
                 ResponseBody body = response.body();
@@ -148,13 +161,17 @@ public class OkHttpDocumentFetcher {
 
                 String html = body.string();
 
-                // 交给 Jsoup 解析（1.22.1 解析 API）
+                Log.d(TAG, "HTTP " + response.code()
+                        + " url=" + url
+                        + " bodyLength=" + html.length());
+
                 return Jsoup.parse(html, url);
 
             } catch (Exception e) {
                 retryCount++;
 
                 if (retryCount > retryConfig.getMaxRetries()) {
+                    Log.e(TAG, "已达最大重试次数：" + retryConfig.getMaxRetries());
                     throw e;
                 }
 
@@ -174,6 +191,63 @@ public class OkHttpDocumentFetcher {
     }
 
     /**
+     * ============================================================
+     * 是否开启 Header 调试日志（运行时动态）
+     * ============================================================
+     */
+    private boolean isDebugHeaders() {
+        return globalConfig != null && globalConfig.isDebugHeaders();
+    }
+
+    /**
+     * ============================================================
+     * 打印真实发出去的 Request Header
+     * ============================================================
+     */
+    private void logRequestHeaders(Request request) {
+        Log.d(TAG, "===== REQUEST HEADERS =====");
+        Log.d(TAG, request.method() + " " + request.url());
+
+        Headers headers = request.headers();
+        for (int i = 0; i < headers.size(); i++) {
+            String name = headers.name(i);
+            String value = headers.value(i);
+
+            // Cookie 单独高亮（方便排查）
+            if ("Cookie".equalsIgnoreCase(name)) {
+                Log.d(TAG, "  " + name + ": [cookie]");
+            } else {
+                Log.d(TAG, "  " + name + ": " + value);
+            }
+        }
+        Log.d(TAG, "===========================");
+    }
+
+    /**
+     * ============================================================
+     * 打印 Response Header
+     * ============================================================
+     */
+    private void logResponseHeaders(Response response) {
+        Log.d(TAG, "===== RESPONSE HEADERS =====");
+        Log.d(TAG, "HTTP " + response.code() + " " + response.message());
+
+        Headers headers = response.headers();
+        for (int i = 0; i < headers.size(); i++) {
+            String name = headers.name(i);
+            String value = headers.value(i);
+
+            // Set-Cookie 单独高亮
+            if ("Set-Cookie".equalsIgnoreCase(name)) {
+                Log.d(TAG, "  " + name + ": [set-cookie]");
+            } else {
+                Log.d(TAG, "  " + name + ": " + value);
+            }
+        }
+        Log.d(TAG, "===========================");
+    }
+
+    /**
      * 构建 OkHttp Request
      */
     private Request buildRequest(
@@ -188,23 +262,18 @@ public class OkHttpDocumentFetcher {
         Request.Builder builder = new Request.Builder()
                 .url(url);
 
-        // UA
+        // User-Agent
         builder.header("User-Agent",
                 reqConfig != null && reqConfig.getUserAgent() != null
                         ? reqConfig.getUserAgent()
                         : "Mozilla/5.0"
         );
 
-        // Header
+        // 业务层 Header
         if (headers != null) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 builder.header(entry.getKey(), entry.getValue());
             }
-        }
-
-        // Cookie（业务层 cookieMap）
-        if (cookies != null && !cookies.isEmpty()) {
-            builder.header("Cookie", buildCookieHeader(cookies));
         }
 
         // Method
@@ -219,22 +288,6 @@ public class OkHttpDocumentFetcher {
         }
 
         return builder.build();
-    }
-
-    /**
-     * 构造 Cookie 请求头
-     */
-    private String buildCookieHeader(Map<String, String> cookies) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : cookies.entrySet()) {
-            if (sb.length() > 0) {
-                sb.append("; ");
-            }
-            sb.append(entry.getKey())
-                    .append("=")
-                    .append(entry.getValue());
-        }
-        return sb.toString();
     }
 
     /**

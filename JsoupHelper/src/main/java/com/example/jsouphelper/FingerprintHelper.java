@@ -132,6 +132,15 @@ public final class FingerprintHelper {
     /**
      * 应用 Header 到请求中
      *
+     * 【核心变更】
+     * - 采用「业务 Header 优先」策略
+     * - 若 target 中已存在同名 Header，则不再覆盖
+     * - 仅对 ALLOWED_HEADERS 白名单内的 Header 生效
+     *
+     * 设计原因：
+     * - 避免指纹 Helper 静默覆盖业务层手动设置的 UA / Accept / Referer 等
+     * - 对反爬严格的站点（如 ph132.cc）尤为重要
+     *
      * @param target 目标 Header Map
      * @param headers 要应用的 Header
      */
@@ -144,9 +153,17 @@ public final class FingerprintHelper {
         }
 
         for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (ALLOWED_HEADERS.contains(entry.getKey())) {
-                target.put(entry.getKey(), entry.getValue());
+            // 仅处理白名单 Header
+            if (!ALLOWED_HEADERS.contains(entry.getKey())) {
+                continue;
             }
+
+            // ✅ 业务层已设置该 Header，则不再覆盖（业务优先）
+            if (target.containsKey(entry.getKey())) {
+                continue;
+            }
+
+            target.put(entry.getKey(), entry.getValue());
         }
     }
 

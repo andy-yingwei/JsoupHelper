@@ -6,37 +6,40 @@ import java.util.Map;
 
 /**
  * 全局配置类（配置中心）
-
+ *
  * ===========================================================================
  * 核心职责说明
  * ===========================================================================
  * 1) 统一管理所有默认配置（请求 / 重试 / Cookie / HTTP 实现）
  * 2) 支持 OkHttp / Jsoup 双实现兜底
  * 3) 支持运行时热更新配置
-
+ * 4) 支持调试开关（Header / Cookie 打印）
+ *
  * ===========================================================================
  * 设计目标
  * ===========================================================================
  * - 业务层只关心“我要什么”，不关心“怎么实现”
  * - 可以在不重启应用的情况下切换 HTTP 实现
  * - 可以在出现问题时一键回退到 Jsoup.connect()
-
+ * - 发布安全：所有调试能力默认关闭
+ *
  * ===========================================================================
  * 使用方式
  * ===========================================================================
  * GlobalConfig config = new GlobalConfig.Builder()
  *         .setUseOkHttp(true)
  *         .setFallbackToJsoup(true)
- *         .setDefaultRequestConfig(ConfigFactory.createApiRequestConfig())
- *         .setDefaultRetryConfig(ConfigFactory.createApiRetryConfig())
+ *         .setEnableDebugHeaders(BuildConfig.DEBUG) // ← 推荐
+ *         .setDefaultRequestConfig(...)
+ *         .setDefaultRetryConfig(...)
  *         .build();
-
+ *
  * JsoupDocumentHelper.setGlobalConfig(config);
-
+ *
  * ===========================================================================
  *
  * @author 开发者
- * @version 2.0.0
+ * @version 2.3.0（新增 debugHeaders 动态开关）
  */
 public class GlobalConfig {
 
@@ -58,6 +61,19 @@ public class GlobalConfig {
     private final CookieConfig cookieConfig;
 
     /**
+     * ============================================================
+     * 是否开启 Debug Header 打印
+     * ============================================================
+     * true  = 打印 Request / Response Header
+     * false = 关闭（默认，发布安全）
+     *
+     * 建议：
+     *   .setEnableDebugHeaders(BuildConfig.DEBUG)
+     * ============================================================
+     */
+    private final boolean debugHeaders;
+
+    /**
      * 私有构造函数
      *
      * @param builder Builder 实例
@@ -68,9 +84,12 @@ public class GlobalConfig {
         this.defaultRequestConfig = builder.defaultRequestConfig;
         this.defaultRetryConfig = builder.defaultRetryConfig;
         this.cookieConfig = builder.cookieConfig;
+        this.debugHeaders = builder.debugHeaders;
 
-        Log.i(TAG, "GlobalConfig initialized: useOkHttp=" + useOkHttp
-                + ", fallbackToJsoup=" + fallbackToJsoup);
+        Log.i(TAG, "GlobalConfig initialized: " +
+                "useOkHttp=" + useOkHttp +
+                ", fallbackToJsoup=" + fallbackToJsoup +
+                ", debugHeaders=" + debugHeaders);
     }
 
     /**
@@ -82,6 +101,7 @@ public class GlobalConfig {
         return new Builder()
                 .setUseOkHttp(true)
                 .setFallbackToJsoup(true)
+                .setEnableDebugHeaders(false)
                 .setDefaultRequestConfig(ConfigFactory.createDesktopRequestConfig())
                 .setDefaultRetryConfig(ConfigFactory.createApiRetryConfig())
                 .setCookieConfig(new CookieConfig.Builder().build())
@@ -110,6 +130,13 @@ public class GlobalConfig {
         return cookieConfig;
     }
 
+    /**
+     * 是否开启 Header 调试日志
+     */
+    public boolean isDebugHeaders() {
+        return debugHeaders;
+    }
+
     // ======================= Builder =======================
 
     /**
@@ -128,6 +155,9 @@ public class GlobalConfig {
 
         private CookieConfig cookieConfig =
                 new CookieConfig.Builder().build();
+
+        /** Header 调试开关（默认关闭） */
+        private boolean debugHeaders = false;
 
         public Builder setUseOkHttp(boolean useOkHttp) {
             this.useOkHttp = useOkHttp;
@@ -154,6 +184,17 @@ public class GlobalConfig {
             return this;
         }
 
+        /**
+         * 设置是否开启 Request / Response Header 打印
+         *
+         * @param enable true = 打印（仅限调试环境）
+         * @return Builder
+         */
+        public Builder setEnableDebugHeaders(boolean enable) {
+            this.debugHeaders = enable;
+            return this;
+        }
+
         public GlobalConfig build() {
             return new GlobalConfig(this);
         }
@@ -163,7 +204,7 @@ public class GlobalConfig {
 
     /**
      * Cookie 配置类
-
+     *
      * 说明：
      * - 不直接持有 Cookie 数据
      * - 只描述 Cookie 行为
@@ -190,7 +231,6 @@ public class GlobalConfig {
         }
 
         public static class Builder {
-
             private boolean enabled = true;
             private Map<String, String> cookieStore;
 
