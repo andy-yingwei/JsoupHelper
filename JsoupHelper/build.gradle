@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace 'com.example.jsouphelper'
-    compileSdk 36
+    compileSdk 35
 
     defaultConfig {
         minSdk 24
@@ -58,7 +58,7 @@ afterEvaluate {
 
                 groupId = 'com.github.andy-yingwei'
                 artifactId = 'JsoupHelper'
-                version = 'v1.0.0'
+                version = '3.0.2'
             }
         }
     }
