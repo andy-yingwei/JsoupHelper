@@ -1,183 +1,161 @@
 package com.example.jsouphelper;
 
 import java.util.Arrays;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 重试配置类（重试策略配置）
+ * 类功能：重试配置。
 
- * ===========================================================================
- * 核心职责说明
- * ===========================================================================
- * 1) 定义一次请求在失败时的重试行为
- * 2) 控制重试次数、延迟、退避策略
- * 3) 精确控制哪些 HTTP 状态码允许重试
-
- * ===========================================================================
- * 设计目标
- * ===========================================================================
- * - 与具体 HTTP 实现解耦
- * - 可被 OkHttp / Jsoup 共用
- * - 对业务层语义清晰
-
- * ===========================================================================
- * 使用方式
- * ===========================================================================
- * RetryConfig retry = new RetryConfig.Builder()
- *         .setMaxRetries(5)
- *         .setInitialDelayMs(1000)
- *         .setBackoffMultiplier(2.0f)
- *         .setRetryAbleStatusCodes(408, 429, 500, 502, 503, 504)
- *         .build();
-
- * JsoupDocumentHelper.request(url)
- *         .retryConfig(retry)
- *         .get();
-
- * ===========================================================================
- *
- * @author 开发者
- * @version 2.0.0
+ * 所有字段都由 HttpDocumentHelper 的重试循环真实消费。
+ * ResponseAcceptor 的内容级拒绝由 withRetry 循环直接控制，不经过本类的 shouldRetryException。
  */
 public class RetryConfig {
 
-    /** 最大重试次数 */
+    /** 最大重试次数（不含首次）。默认 3 表示最多请求 4 次 */
     private final int maxRetries;
 
-    /** 初始延迟（毫秒） */
+    /** 首次重试前等待毫秒，默认 1000 */
     private final int initialDelayMs;
 
-    /** 退避乘数（指数退避） */
+    /** 指数退避乘数。第 n 次重试等待 = initialDelayMs * multiplier^n */
     private final float backoffMultiplier;
 
-    /** 是否在超时后重试 */
+    /** 单次等待上限毫秒，防止指数爆炸。默认 15000 */
+    private final int maxDelayMs;
+
+    /** 超时是否重试，默认 true */
     private final boolean retryOnTimeout;
 
-    /** 是否在服务器错误时重试 */
+    /** 5xx 是否重试，默认 true */
     private final boolean retryOnServerError;
 
-    /** 是否在客户端错误时重试 */
+    /** 4xx 是否重试，默认 false */
     private final boolean retryOnClientError;
 
-    /** 是否在网络错误时重试 */
+    /** 其它网络异常是否重试，默认 true */
     private final boolean retryOnNetworkError;
 
-    /** 可重试的 HTTP 状态码 */
-    private final int[] retryAbleStatusCodes;
+    /** 显式可重试状态码，默认 {408, 429, 500, 502, 503, 504} */
+    private final int[] retryableStatusCodes;
 
-    /**
-     * 私有构造函数
-     *
-     * @param builder Builder 实例
-     */
-    private RetryConfig(Builder builder) {
-        this.maxRetries = builder.maxRetries;
-        this.initialDelayMs = builder.initialDelayMs;
-        this.backoffMultiplier = builder.backoffMultiplier;
-        this.retryOnTimeout = builder.retryOnTimeout;
-        this.retryOnServerError = builder.retryOnServerError;
-        this.retryOnClientError = builder.retryOnClientError;
-        this.retryOnNetworkError = builder.retryOnNetworkError;
-        this.retryAbleStatusCodes = builder.retryAbleStatusCodes != null
-                ? Arrays.copyOf(builder.retryAbleStatusCodes, builder.retryAbleStatusCodes.length)
+    private RetryConfig(Builder b) {
+        this.maxRetries = b.maxRetries;
+        this.initialDelayMs = b.initialDelayMs;
+        this.backoffMultiplier = b.backoffMultiplier;
+        this.maxDelayMs = b.maxDelayMs;
+        this.retryOnTimeout = b.retryOnTimeout;
+        this.retryOnServerError = b.retryOnServerError;
+        this.retryOnClientError = b.retryOnClientError;
+        this.retryOnNetworkError = b.retryOnNetworkError;
+        this.retryableStatusCodes = b.retryableStatusCodes != null
+                ? Arrays.copyOf(b.retryableStatusCodes, b.retryableStatusCodes.length)
                 : new int[]{408, 429, 500, 502, 503, 504};
     }
 
-    // ======================= Getter =======================
-
-    public int getMaxRetries() {
-        return maxRetries;
+    public int getMaxRetries() { return maxRetries; }
+    public int getInitialDelayMs() { return initialDelayMs; }
+    public float getBackoffMultiplier() { return backoffMultiplier; }
+    public int getMaxDelayMs() { return maxDelayMs; }
+    public boolean isRetryOnTimeout() { return retryOnTimeout; }
+    public boolean isRetryOnServerError() { return retryOnServerError; }
+    public boolean isRetryOnClientError() { return retryOnClientError; }
+    public boolean isRetryOnNetworkError() { return retryOnNetworkError; }
+    public int[] getRetryableStatusCodes() {
+        return Arrays.copyOf(retryableStatusCodes, retryableStatusCodes.length);
     }
 
-    public int getInitialDelayMs() {
-        return initialDelayMs;
+    /** 该状态码是否应该重试（显式列表优先，其次 5xx / 4xx 分组开关） */
+    public boolean shouldRetryStatus(int code) {
+        if (code < 400) return false;
+        for (int c : retryableStatusCodes) if (c == code) return true;
+        if (code >= 500 && code < 600) return retryOnServerError;
+        if (code >= 400 && code < 500) return retryOnClientError;
+        return false;
     }
-
-    public float getBackoffMultiplier() {
-        return backoffMultiplier;
-    }
-
-    public boolean isRetryOnTimeout() {
-        return retryOnTimeout;
-    }
-
-    public boolean isRetryOnServerError() {
-        return retryOnServerError;
-    }
-
-    public boolean isRetryOnClientError() {
-        return retryOnClientError;
-    }
-
-    public boolean isRetryOnNetworkError() {
-        return retryOnNetworkError;
-    }
-
-    public int[] getRetryAbleStatusCodes() {
-        return Arrays.copyOf(retryAbleStatusCodes, retryAbleStatusCodes.length);
-    }
-
-    // ======================= Builder =======================
 
     /**
-     * 重试配置构建器
+     * 该异常是否应该重试。
+     * CANCELED / RESPONSE_REJECTED / INTERRUPTED / INVALID_REQUEST / PARSE / RETRY_EXHAUSTED 一律不重试。
      */
+    public boolean shouldRetryException(HttpException e) {
+        switch (e.getKind()) {
+            case TIMEOUT:            return retryOnTimeout;
+            case NETWORK:            return retryOnNetworkError;
+            case HTTP_STATUS:        return shouldRetryStatus(e.getStatusCode());
+            case CANCELED:
+            case RESPONSE_REJECTED:
+            case INTERRUPTED:
+            case INVALID_REQUEST:
+            case PARSE:
+            case RETRY_EXHAUSTED:
+            default:                 return false;
+        }
+    }
+
+    /** 第 attempt 次重试前应等待的毫秒数（0-based），含 ±20% 抖动 */
+    public long delayMs(int attempt) {
+        long base = (long) (initialDelayMs * Math.pow(backoffMultiplier, attempt));
+        if (base > maxDelayMs) base = maxDelayMs;
+        long jitter = ThreadLocalRandom.current().nextLong(0, Math.max(1, base / 5));
+        return base + jitter;
+    }
+
     public static class Builder {
 
+        /** 最大重试次数，默认 3 */
         private int maxRetries = 3;
+
+        /** 首次等待毫秒，默认 1000 */
         private int initialDelayMs = 1000;
+
+        /** 指数退避乘数，默认 2.0 */
         private float backoffMultiplier = 2.0f;
 
+        /** 单次等待上限毫秒，默认 15000 */
+        private int maxDelayMs = 15000;
+
+        /** 超时是否重试，默认 true */
         private boolean retryOnTimeout = true;
+
+        /** 5xx 是否重试，默认 true */
         private boolean retryOnServerError = true;
+
+        /** 4xx 是否重试，默认 false */
         private boolean retryOnClientError = false;
+
+        /** 其它网络异常是否重试，默认 true */
         private boolean retryOnNetworkError = true;
 
-        private int[] retryAbleStatusCodes = {
-                408, 429, 500, 502, 503, 504
-        };
+        /** 显式可重试状态码，默认 {408, 429, 500, 502, 503, 504} */
+        private int[] retryableStatusCodes = {408, 429, 500, 502, 503, 504};
 
-        public Builder setMaxRetries(int maxRetries) {
-            this.maxRetries = maxRetries;
-            return this;
-        }
+        /** 设置最大重试次数（不含首次） */
+        public Builder setMaxRetries(int v) { this.maxRetries = v; return this; }
 
-        public Builder setInitialDelayMs(int initialDelayMs) {
-            this.initialDelayMs = initialDelayMs;
-            return this;
-        }
+        /** 设置首次重试前等待毫秒 */
+        public Builder setInitialDelayMs(int v) { this.initialDelayMs = v; return this; }
 
-        public Builder setBackoffMultiplier(float backoffMultiplier) {
-            this.backoffMultiplier = backoffMultiplier;
-            return this;
-        }
+        /** 设置指数退避乘数 */
+        public Builder setBackoffMultiplier(float v) { this.backoffMultiplier = v; return this; }
 
-        public Builder setRetryOnTimeout(boolean retryOnTimeout) {
-            this.retryOnTimeout = retryOnTimeout;
-            return this;
-        }
+        /** 设置单次等待上限毫秒 */
+        public Builder setMaxDelayMs(int v) { this.maxDelayMs = v; return this; }
 
-        public Builder setRetryOnServerError(boolean retryOnServerError) {
-            this.retryOnServerError = retryOnServerError;
-            return this;
-        }
+        /** 设置超时是否重试 */
+        public Builder setRetryOnTimeout(boolean v) { this.retryOnTimeout = v; return this; }
 
-        public Builder setRetryOnClientError(boolean retryOnClientError) {
-            this.retryOnClientError = retryOnClientError;
-            return this;
-        }
+        /** 设置 5xx 是否重试 */
+        public Builder setRetryOnServerError(boolean v) { this.retryOnServerError = v; return this; }
 
-        public Builder setRetryOnNetworkError(boolean retryOnNetworkError) {
-            this.retryOnNetworkError = retryOnNetworkError;
-            return this;
-        }
+        /** 设置 4xx 是否重试 */
+        public Builder setRetryOnClientError(boolean v) { this.retryOnClientError = v; return this; }
 
-        public Builder setRetryAbleStatusCodes(int... statusCodes) {
-            this.retryAbleStatusCodes = statusCodes;
-            return this;
-        }
+        /** 设置其它网络异常是否重试 */
+        public Builder setRetryOnNetworkError(boolean v) { this.retryOnNetworkError = v; return this; }
 
-        public RetryConfig build() {
-            return new RetryConfig(this);
-        }
+        /** 显式指定可重试状态码（覆盖默认列表，不是追加） */
+        public Builder setRetryableStatusCodes(int... v) { this.retryableStatusCodes = v; return this; }
+
+        public RetryConfig build() { return new RetryConfig(this); }
     }
 }

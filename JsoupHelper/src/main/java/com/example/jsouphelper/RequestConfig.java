@@ -5,152 +5,96 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 请求配置类（请求级配置）
+ * 类功能：请求级配置。
 
- * ===========================================================================
- * 核心职责说明
- * ===========================================================================
- * 1) 描述一次 HTTP 请求的“身份特征”
- * 2) 控制 UA / 设备类型 / Header / 指纹
- * 3) 不直接参与网络请求执行
+ * 描述一次 HTTP 请求的"身份特征"：设备类型 / UA / 自定义 Header / 是否启用指纹 / 超时。
+ * 不直接参与网络执行，只作为参数被 Executor 消费。
 
- * ===========================================================================
- * 设计目标
- * ===========================================================================
- * - 与 Jsoup.connect() 解耦
- * - 可被 OkHttp / Jsoup 共用
- * - 对业务层语义清晰
-
- * ===========================================================================
- * 使用方式
- * ===========================================================================
- * RequestConfig config = new RequestConfig.Builder()
- *         .setDeviceType(DeviceType.MOBILE)
- *         .setEnableFingerprint(true)
- *         .setCustomHeaders(headers)
- *         .build();
-
- * JsoupDocumentHelper.request(url)
- *         .config(config)
- *         .get();
-
- * ===========================================================================
- *
- * @author 开发者
- * @version 2.0.0
+ * 使用方式：
+ *   RequestConfig config = new RequestConfig.Builder()
+ *           .setDeviceType(DeviceType.MOBILE)
+ *           .setConnectTimeoutMs(10000)
+ *           .build();
+ *   HttpDocumentHelper.request(url).config(config).get();
  */
 public class RequestConfig {
 
-    /** 设备类型 */
+    /** 设备类型：影响 UA 池选择与指纹 Header 内容（DESKTOP / MOBILE / API） */
     private final DeviceType deviceType;
 
-    /** User-Agent */
+    /** 用户显式设置的 UA；为 null 时由 FingerprintHelper.resolveUserAgent 决定 */
     private final String userAgent;
 
-    /** 自定义请求头（不可变） */
+    /** 用户在配置级别附加的自定义 Header（不可变 Map） */
     private final Map<String, String> customHeaders;
 
-    /** 是否启用设备指纹 */
+    /** 是否启用设备指纹（UA 池随机 + 浏览器风格 Header）；API 场景建议关闭 */
     private final boolean enableFingerprint;
 
-    /** 是否为移动设备 */
-    private final boolean isMobile;
+    /** 连接超时（毫秒）；OkHttp 生效，Jsoup 无独立连接超时 */
+    private final int connectTimeoutMs;
 
-    /**
-     * 私有构造函数
-     *
-     * @param builder Builder 实例
-     */
-    private RequestConfig(Builder builder) {
-        this.deviceType = builder.deviceType;
-        this.userAgent = builder.userAgent;
-        this.customHeaders = builder.customHeaders != null
-                ? Collections.unmodifiableMap(new HashMap<>(builder.customHeaders))
+    /** 读取超时（毫秒）；两种后端都生效 */
+    private final int readTimeoutMs;
+
+    private RequestConfig(Builder b) {
+        this.deviceType = b.deviceType;
+        this.userAgent = b.userAgent;
+        this.customHeaders = b.customHeaders != null
+                ? Collections.unmodifiableMap(new HashMap<>(b.customHeaders))
                 : Collections.emptyMap();
-        this.enableFingerprint = builder.enableFingerprint;
-        this.isMobile = builder.isMobile;
+        this.enableFingerprint = b.enableFingerprint;
+        this.connectTimeoutMs = b.connectTimeoutMs;
+        this.readTimeoutMs = b.readTimeoutMs;
     }
 
-    // ======================= Getter =======================
+    public DeviceType getDeviceType() { return deviceType; }
+    public String getUserAgent() { return userAgent; }
+    public Map<String, String> getCustomHeaders() { return customHeaders; }
+    public boolean isEnableFingerprint() { return enableFingerprint; }
+    public int getConnectTimeoutMs() { return connectTimeoutMs; }
+    public int getReadTimeoutMs() { return readTimeoutMs; }
 
-    public DeviceType getDeviceType() {
-        return deviceType;
-    }
-
-    public String getUserAgent() {
-        return userAgent;
-    }
-
-    public Map<String, String> getCustomHeaders() {
-        return customHeaders;
-    }
-
-    public boolean isEnableFingerprint() {
-        return enableFingerprint;
-    }
-
-    public boolean isMobile() {
-        return isMobile;
-    }
-
-    // ======================= Builder =======================
-
-    /**
-     * 请求配置构建器
-     */
     public static class Builder {
 
+        /** 设备类型，默认 DESKTOP */
         private DeviceType deviceType = DeviceType.DESKTOP;
-        private String userAgent =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 
+        /** 用户 UA；默认 null（由 FingerprintHelper 决定） */
+        private String userAgent = null;
+
+        /** 配置级自定义 Header，默认无 */
         private Map<String, String> customHeaders;
-        private boolean enableFingerprint = false;
-        private boolean isMobile = false;
 
-        public Builder setDeviceType(DeviceType deviceType) {
-            this.deviceType = deviceType;
-            this.isMobile = (deviceType == DeviceType.MOBILE);
-            return this;
-        }
+        /** 是否启用指纹，默认 true（抓网页场景最常用） */
+        private boolean enableFingerprint = true;
 
-        public Builder setUserAgent(String userAgent) {
-            this.userAgent = userAgent;
-            return this;
-        }
+        /** 连接超时，默认 15000ms */
+        private int connectTimeoutMs = 15000;
 
-        public Builder setCustomHeaders(Map<String, String> customHeaders) {
-            this.customHeaders = customHeaders;
-            return this;
-        }
+        /** 读取超时，默认 30000ms */
+        private int readTimeoutMs = 30000;
 
-        public Builder setEnableFingerprint(boolean enableFingerprint) {
-            this.enableFingerprint = enableFingerprint;
-            return this;
-        }
+        /** 设置设备类型（DESKTOP / MOBILE / API） */
+        public Builder setDeviceType(DeviceType t) { this.deviceType = t; return this; }
 
-        public Builder setMobile(boolean mobile) {
-            this.isMobile = mobile;
-            this.deviceType = mobile ? DeviceType.MOBILE : DeviceType.DESKTOP;
-            return this;
-        }
+        /** 设置 UA（显式设置后 FingerprintHelper 不再覆盖） */
+        public Builder setUserAgent(String ua) { this.userAgent = ua; return this; }
 
-        public RequestConfig build() {
-            return new RequestConfig(this);
-        }
+        /** 批量设置配置级 Header（会被业务层单次 withHeaders 覆盖） */
+        public Builder setCustomHeaders(Map<String, String> h) { this.customHeaders = h; return this; }
+
+        /** 设置是否启用指纹（false 时 UA 走 LIB_UA，不发浏览器指纹头） */
+        public Builder setEnableFingerprint(boolean e) { this.enableFingerprint = e; return this; }
+
+        /** 设置连接超时（毫秒） */
+        public Builder setConnectTimeoutMs(int ms) { this.connectTimeoutMs = ms; return this; }
+
+        /** 设置读取超时（毫秒） */
+        public Builder setReadTimeoutMs(int ms) { this.readTimeoutMs = ms; return this; }
+
+        public RequestConfig build() { return new RequestConfig(this); }
     }
 
-    // ======================= 设备类型枚举 =======================
-
-    /**
-     * 设备类型枚举
-     */
-    public enum DeviceType {
-        /** 桌面设备 */
-        DESKTOP,
-        /** 移动设备 */
-        MOBILE,
-        /** API 请求 */
-        API
-    }
+    public enum DeviceType { DESKTOP, MOBILE, API }
 }

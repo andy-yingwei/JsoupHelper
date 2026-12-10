@@ -42,4 +42,7 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     // 可选（调试用，强烈建议）
     implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
+
+    // 依赖模块
+    implementation project(':JsoupHelper')
 }
