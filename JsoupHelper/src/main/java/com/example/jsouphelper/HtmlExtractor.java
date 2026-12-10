@@ -27,6 +27,85 @@ import java.util.regex.Pattern;
  * - 属性存在但值为空 → Optional.of("")
 
  * 安全保证：所有方法在 root == null 时安全返回 empty / 空 List / false / 0。
+
+ * 注意（含自身 vs 不含自身）：
+ * - exists(root, css) 只在 root 的【后代】中查，【不含 root 自身】
+ * - selfMatches(el, css) 判断 el 【自身】是否匹配 css
+ * - existsOrSelf(root, css) 两者都查，最稳
+
+ * ================================================================
+ * 方法速查表（★ 标记为本次新增）
+ * ================================================================
+
+ * 【文本提取】
+ *   textFirst(root, css)              → Optional<String>  第一个匹配元素的文本
+ *   textFirst(root, css, def)         → String            第一个匹配元素的文本，无则返回默认值
+ *   textLast(root, css)               → Optional<String>  最后一个匹配元素的文本
+ *   textAt(root, css, i)              → Optional<String>  第 i 个（0 开始）匹配元素的文本
+ *   textList(root, css)               → List<String>      所有匹配元素的文本
+ *   textJoined(root, css, sep)        → String            所有文本用 sep 拼接
+ *   textNormFirst(root, css)          → Optional<String>  第一个文本（空白归一化）
+ *   textNormList(root, css)           → List<String>      所有文本（每项空白归一化）★
+ *   textOwnFirst(root, css)           → Optional<String>  第一个元素的"自身文本"（不含子元素文本）★
+ *   textOwnList(root, css)            → List<String>      所有元素的"自身文本"★
+ *   textNonEmptyList(root, css)       → List<String>      所有非空文本（跳过空白项）★
+ *   textClean(el)                     → String            干净可读文本（去 script/style/noscript）
+
+ * 【属性提取】
+ *   attrFirst(root, css, attr)        → Optional<String>  第一个匹配元素的 attr 值
+ *   attrFirst(root, css, attr, def)   → String            同上，无则返回默认值
+ *   attrLast(root, css, attr)         → Optional<String>  最后一个匹配元素的 attr 值
+ *   attrAt(root, css, attr, i)        → Optional<String>  第 i 个匹配元素的 attr 值
+ *   attrList(root, css, attr)         → List<String>      所有匹配元素的 attr 值（含空串）
+ *   attrNonEmptyList(root, css, attr) → List<String>      所有非空 attr 值（跳过空串）★
+ *   absUrlFirst(root, css, attr)      → Optional<String>  第一个匹配元素的 attr 绝对 URL
+ *   absUrlList(root, css, attr)       → List<String>      所有匹配元素的 attr 绝对 URL
+
+ * 【元素提取】
+ *   elementFirst(root, css)           → Optional<Element> 第一个匹配的元素
+ *   elementFirst(root, css, def)      → Element           同上，无则返回默认值
+ *   elementLast(root, css)            → Optional<Element> 最后一个匹配的元素
+ *   elementAt(root, css, i)           → Optional<Element> 第 i 个匹配的元素
+ *   elements(root, css)               → List<Element>     所有匹配的元素
+ *   parent(el)                        → Optional<Element> 父节点
+ *   nextSibling(el)                   → Optional<Element> 下一个同级元素
+ *   prevSibling(el)                   → Optional<Element> 上一个同级元素
+ *   children(el)                      → List<Element>     直接子元素列表（不含更深后代）★
+ *   childAt(el, i)                    → Optional<Element> 第 i 个直接子元素★
+ *   siblings(el)                      → List<Element>     所有同级元素（不含自身）★
+ *   indexOf(el)                       → int               el 在其父节点子元素中的索引（0 开始）★
+
+ * 【存在性 / 判断】
+ *   exists(root, css)                 → boolean          后代中是否有匹配元素（不含自身）
+ *   existsOrSelf(root, css)           → boolean          自身或后代中是否有匹配元素★
+ *   hasAttr(el, attr)                 → boolean          el 自身是否带 attr
+ *   hasAttr(root, css, attr)          → boolean          第一个匹配元素自身是否带 attr
+ *   hasChildren(el)                   → boolean          el 是否有元素子节点
+ *   hasChild(el, css)                 → boolean          el 后代中是否有匹配元素（= exists）
+ *   selfMatches(el, css)              → boolean          el 自身是否匹配 css
+ *   count(root, css)                  → int              匹配元素个数（不含自身）
+
+ * 【HTML】
+ *   htmlFirst(root, css)              → Optional<String>  第一个匹配元素的 innerHTML
+ *   htmlList(root, css)               → List<String>      所有匹配元素的 innerHTML
+ *   outerHtmlFirst(root, css)         → Optional<String>  第一个匹配元素的 outerHTML
+ *   outerHtmlList(root, css)          → List<String>      所有匹配元素的 outerHTML
+
+ * 【meta / script】
+ *   metaContent(root, nameOrProp)     → Optional<String>  meta 的 content（name 或 property）
+ *   scriptContent(root, css)          → Optional<String>  script 正文（JSON-LD / 内联数据）
+
+ * 【表格】
+ *   tableRows(root, tableCss)         → List<Element>     表格所有 tr 行
+ *   tableCells(root, tableCss, tdCss) → List<List<String>> 表格所有单元格文本，按行分组
+
+ * 【表单】
+ *   formValue(root, name)             → Optional<String>  按控件 name 取字段值
+
+ * 【正则匹配】
+ *   textMatchFirst(root, css, p)      → Optional<MatchResult> 第一个文本匹配
+ *   textMatchList(root, css, p)       → List<MatchResult>      所有文本匹配
+ *   attrMatchFirst(root, css, attr, p)→ Optional<MatchResult> 第一个 attr 匹配
  */
 public final class HtmlExtractor {
 
@@ -50,7 +129,7 @@ public final class HtmlExtractor {
     public static Optional<String> textLast(Element root, String css) {
         if (root == null) return Optional.empty();
         Elements els = root.select(css);
-        return els.isEmpty() ? Optional.empty() : Optional.of(els.last().text());
+        return els.isEmpty() ? Optional.empty() : Optional.of(Objects.requireNonNull(els.last()).text());
     }
 
     /** 取第 index 个（0 开始）匹配元素的文本；越界返回 empty */
@@ -79,12 +158,66 @@ public final class HtmlExtractor {
         return textFirst(root, css).map(HtmlExtractor::normalize);
     }
 
-    /** 提取页面的"干净可读文本"：去掉 script / style / noscript 后归一化空白 */
+    /**
+     * 取所有匹配元素的文本，每项都做空白归一化。
+     * 适合抓列表页多条标题，一次拿到干净的字符串数组。
+     */
+    public static List<String> textNormList(Element root, String css) {
+        if (root == null) return Collections.emptyList();
+        Elements els = root.select(css);
+        List<String> list = new ArrayList<>(els.size());
+        for (Element el : els) list.add(normalize(el.text()));
+        return list;
+    }
+
+    /**
+     * 取第一个匹配元素的"自身文本"（ownText）：只取该元素直接包含的文本，不含子元素文本。
+     * 典型场景：<div>价格：<span>¥99</span></div> 取 div 得到 "价格："。
+     */
+    public static Optional<String> textOwnFirst(Element root, String css) {
+        if (root == null) return Optional.empty();
+        Element el = root.selectFirst(css);
+        return el != null ? Optional.of(el.ownText()) : Optional.empty();
+    }
+
+    /** 取所有匹配元素的"自身文本"列表（不含子元素文本） */
+    public static List<String> textOwnList(Element root, String css) {
+        if (root == null) return Collections.emptyList();
+        Elements els = root.select(css);
+        List<String> list = new ArrayList<>(els.size());
+        for (Element el : els) list.add(el.ownText());
+        return list;
+    }
+
+    /**
+     * 取所有匹配元素的非空文本（跳过纯空白项）。
+     * 返回原始文本，不做归一化；需要归一化用 textNormList。
+     */
+    public static List<String> textNonEmptyList(Element root, String css) {
+        if (root == null) return Collections.emptyList();
+        Elements els = root.select(css);
+        List<String> list = new ArrayList<>(els.size());
+        for (Element el : els) {
+            String t = el.text();
+            if (!t.trim().isEmpty()) list.add(t);
+        }
+        return list;
+    }
+
+    /**
+     * 提取指定元素的"干净可读文本"：去掉 script / style / noscript 后归一化空白。
+
+     * 传 Document 时清理整个 body（避免 <head> 的 title/meta 混进来）；
+     * 传普通子元素时清理该元素自身（不会越权取整个 body）。
+     */
     public static String textClean(Element root) {
         if (root == null) return "";
-        Document doc = root.ownerDocument();
-        Element body = (doc != null && doc.body() != null) ? doc.body() : root;
-        Element clone = body.clone();
+        Element target = root;
+        if (root instanceof Document doc) {
+            doc.body();
+            target = doc.body();
+        }
+        Element clone = target.clone();
         clone.select("script, style, noscript").remove();
         return normalize(clone.text());
     }
@@ -109,6 +242,7 @@ public final class HtmlExtractor {
         Elements els = root.select(css);
         if (els.isEmpty()) return Optional.empty();
         Element el = els.last();
+        assert el != null;
         return el.hasAttr(attr) ? Optional.of(el.attr(attr)) : Optional.empty();
     }
 
@@ -121,12 +255,28 @@ public final class HtmlExtractor {
         return el.hasAttr(attr) ? Optional.of(el.attr(attr)) : Optional.empty();
     }
 
-    /** 取所有匹配元素指定属性的值（只收集属性存在的元素） */
+    /** 取所有匹配元素指定属性的值（只收集属性存在的元素，可能含空串） */
     public static List<String> attrList(Element root, String css, String attr) {
         if (root == null) return Collections.emptyList();
         Elements els = root.select(css);
         List<String> list = new ArrayList<>(els.size());
         for (Element el : els) if (el.hasAttr(attr)) list.add(el.attr(attr));
+        return list;
+    }
+
+    /**
+     * 取所有匹配元素指定属性的非空值（跳过属性不存在和属性值为空白）。
+     * 适合抓 a[href] / img[src] 时过滤掉 href="" 这种占位。
+     */
+    public static List<String> attrNonEmptyList(Element root, String css, String attr) {
+        if (root == null) return Collections.emptyList();
+        Elements els = root.select(css);
+        List<String> list = new ArrayList<>(els.size());
+        for (Element el : els) {
+            if (!el.hasAttr(attr)) continue;
+            String v = el.attr(attr);
+            if (!v.trim().isEmpty()) list.add(v);
+        }
         return list;
     }
 
@@ -169,7 +319,7 @@ public final class HtmlExtractor {
     public static Optional<Element> elementLast(Element root, String css) {
         if (root == null) return Optional.empty();
         Elements els = root.select(css);
-        return els.isEmpty() ? Optional.empty() : Optional.of(els.last());
+        return els.isEmpty() ? Optional.empty() : Optional.ofNullable(els.last());
     }
 
     /** 取第 index 个（0 开始）匹配的元素对象 */
@@ -203,14 +353,102 @@ public final class HtmlExtractor {
         return Optional.ofNullable(el.previousElementSibling());
     }
 
-    // ==================== 存在性 / 计数 ====================
+    /** 取某元素的所有直接子元素（不递归更深后代） */
+    public static List<Element> children(Element el) {
+        if (el == null) return Collections.emptyList();
+        return new ArrayList<>(el.children());
+    }
 
-    /** 判断是否存在匹配元素 */
+    /** 取某元素的第 index 个（0 开始）直接子元素；越界返回 empty */
+    public static Optional<Element> childAt(Element el, int index) {
+        if (el == null || index < 0) return Optional.empty();
+        Elements kids = el.children();
+        return index < kids.size() ? Optional.of(kids.get(index)) : Optional.empty();
+    }
+
+    /** 取某元素的所有同级元素（不含自身）；无同级时返回空 List */
+    public static List<Element> siblings(Element el) {
+        if (el == null) return Collections.emptyList();
+        return new ArrayList<>(el.siblingElements());
+    }
+
+    /**
+     * 取某元素在其父节点的所有子元素中的索引（0 开始）。
+     * 无父节点或 el 为 null 时返回 -1。
+     */
+    public static int indexOf(Element el) {
+        if (el == null || el.parent() == null) return -1;
+        return el.elementSiblingIndex();
+    }
+
+    // ==================== 存在性 / 判断 ====================
+
+    /**
+     * 判断在 root 的【后代】中是否存在匹配 css 的元素。
+
+     * 注意：本方法【不包含 root 自身】。
+     * 例如 exists(doc.body(), "body") 返回 false（body 自己不是 body 的后代）。
+     * 若需要"含自身"语义，用 existsOrSelf 或 selfMatches。
+     */
     public static boolean exists(Element root, String css) {
         return root != null && root.selectFirst(css) != null;
     }
 
-    /** 统计匹配元素个数 */
+    /**
+     * 判断 root 【自身或其后代】中是否存在匹配 css 的元素。
+     * 等价于 selfMatches(root, css) || exists(root, css)。
+     */
+    public static boolean existsOrSelf(Element root, String css) {
+        if (root == null) return false;
+        return selfMatches(root, css) || exists(root, css);
+    }
+
+    /**
+     * 判断某 element 自身是否带有指定属性（只看自身，不看后代）。
+     * el 为 null 或 attr 为 null 时返回 false。
+     */
+    public static boolean hasAttr(Element el, String attr) {
+        return el != null && attr != null && el.hasAttr(attr);
+    }
+
+    /**
+     * 判断第一个匹配 css 的元素是否带有指定属性（只看该元素自身）。
+
+     * 注意：找不到匹配元素时返回 false，与"元素存在但无此属性"返回值相同，
+     * 无法区分两者；需要区分请自行用 elementFirst + hasAttr。
+     */
+    public static boolean hasAttr(Element root, String css, String attr) {
+        if (root == null) return false;
+        Element el = root.selectFirst(css);
+        return el != null && el.hasAttr(attr);
+    }
+
+    /**
+     * 判断某 element 是否存在任何子元素（只算元素节点，不算文本/注释节点）。
+     * 例：<div>  </div>（只有空白文本）返回 false。
+     */
+    public static boolean hasChildren(Element el) {
+        return el != null && el.childrenSize() > 0;
+    }
+
+    /**
+     * 判断某 element 的后代中是否存在匹配 css 的子元素。
+     * 与 exists(el, css) 完全等价，仅方法名语义更直白；不含 el 自身。
+     */
+    public static boolean hasChild(Element el, String css) {
+        return exists(el, css);
+    }
+
+    /**
+     * 判断某 element 【自身】是否匹配 css 选择器。
+     * 与 exists 完全相反：exists 查后代，本方法查自己。
+     * 例：el 是 <div class="product"> 时，selfMatches(el, ".product") 返回 true。
+     */
+    public static boolean selfMatches(Element el, String css) {
+        return el != null && css != null && el.is(css);
+    }
+
+    /** 统计匹配元素个数（不含 root 自身） */
     public static int count(Element root, String css) {
         return root == null ? 0 : root.select(css).size();
     }
@@ -261,7 +499,7 @@ public final class HtmlExtractor {
     /** 取指定表格的所有 tr 行 */
     public static List<Element> tableRows(Element root, String tableCss) {
         Optional<Element> table = elementFirst(root, tableCss);
-        if (!table.isPresent()) return Collections.emptyList();   // 【修复#2】避免 orElseGet 泛型推断失败
+        if (table.isEmpty()) return Collections.emptyList();
         return new ArrayList<>(table.get().select("tr"));
     }
 
