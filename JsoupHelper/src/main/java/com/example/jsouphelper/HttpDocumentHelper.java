@@ -22,10 +22,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 同步路径在 withRetry 循环内生效，拒绝后按 RetryConfig.delayMs 重试
  * - 异步路径不重试；拒绝即视为失败，走 fallback 或 onFailure
  * - acceptor 抛异常视为拒绝，记日志，不中断流程
+
+ * 关于取消与重试等待：
+ * - 异步 Jsoup 路径的退避等待分段（50ms）检查取消标志，cancel() 后能快速退出
+ * - 同步路径无取消句柄，sleep 保持原语义
  */
 public class HttpDocumentHelper {
 
     private static final String TAG = "HttpDocumentHelper";
+
+    /** 取消检查步长：退避等待期间每 50ms 检查一次取消标志 */
+    private static final long CANCEL_CHECK_STEP_MS = 50;
 
     private static volatile GlobalConfig globalConfig = GlobalConfig.getDefault();
     private static volatile OkHttpExecutor okHttpExecutor = new OkHttpExecutor(globalConfig);
@@ -162,7 +169,7 @@ public class HttpDocumentHelper {
                         HttpResult r = withRetry(spec, () -> {
                             if (canceled.get()) throw canceledException(spec);
                             return jsoupExecutor.execute(spec);
-                        }, gc);
+                        }, gc, canceled);
                         if (canceled.get()) return;
                         cb.onSuccess(r);
                     } catch (HttpException e) {
@@ -204,7 +211,7 @@ public class HttpDocumentHelper {
                                 HttpResult r = withRetry(spec, () -> {
                                     if (canceled.get()) throw canceledException(spec);
                                     return jsoupExecutor.execute(spec);
-                                }, gc);
+                                }, gc, canceled);
                                 if (canceled.get()) return;
                                 cb.onSuccess(r);
                             } catch (HttpException e2) {
@@ -237,15 +244,15 @@ public class HttpDocumentHelper {
         HttpBackend eff = effBackend(spec, gc);
 
         if (eff == HttpBackend.JSOUP) {
-            return withRetry(spec, () -> jsoupExecutor.execute(spec), gc);
+            return withRetry(spec, () -> jsoupExecutor.execute(spec), gc, null);
         }
 
         try {
-            return withRetry(spec, () -> okHttpExecutor.execute(spec), gc);
+            return withRetry(spec, () -> okHttpExecutor.execute(spec), gc, null);
         } catch (HttpException e) {
             if (gc.isFallbackToJsoup() && shouldFallback(e)) {
                 if (gc.isDebug()) Log.w(TAG, "OkHttp failed, fallback to Jsoup: " + e.getMessage());
-                return withRetry(spec, () -> jsoupExecutor.execute(spec), gc);
+                return withRetry(spec, () -> jsoupExecutor.execute(spec), gc, null);
             }
             throw e;
         }
@@ -256,8 +263,11 @@ public class HttpDocumentHelper {
     /**
      * 重试循环：由 RetryConfig 决定重试与否 / 延迟多少。
      * 判定顺序：异常 → 状态码 → acceptor 内容级判定。
+     *
+     * @param canceled 取消标志；同步路径传 null，异步路径传入以在退避等待期间快速响应取消
      */
-    private static HttpResult withRetry(RequestSpec spec, ThrowingSupplier supplier, GlobalConfig gc)
+    private static HttpResult withRetry(RequestSpec spec, ThrowingSupplier supplier,
+                                        GlobalConfig gc, AtomicBoolean canceled)
             throws HttpException {
         RetryConfig rc = spec.getRetryConfig();
         ResponseAcceptor acceptor = spec.getResponseAcceptor();
@@ -265,6 +275,8 @@ public class HttpDocumentHelper {
         HttpException last = null;
 
         for (int attempt = 0; attempt <= max; attempt++) {
+            if (canceled != null && canceled.get()) throw canceledException(spec);
+
             HttpResult resp;
 
             try {
@@ -272,6 +284,7 @@ public class HttpDocumentHelper {
             } catch (HttpException e) {
                 if (e.getKind() == HttpException.Kind.CANCELED) throw e;   // 取消直接抛
                 last = e;
+                if (canceled != null && canceled.get()) throw canceledException(spec);
                 if (attempt >= max) {
                     if (rc.shouldRetryException(e)) {
                         throw new HttpException(HttpException.Kind.RETRY_EXHAUSTED,
@@ -287,7 +300,7 @@ public class HttpDocumentHelper {
                     Log.d(TAG, "第 " + (attempt + 1) + " 次失败 (" + e.getKind()
                             + ")，" + delay + "ms 后重试 | " + e.getMessage());
                 }
-                sleep(delay);
+                sleep(delay, spec, canceled);
                 continue;
             }
 
@@ -298,7 +311,7 @@ public class HttpDocumentHelper {
                     Log.d(TAG, "HTTP " + resp.getStatusCode() + " 可重试，第 "
                             + (attempt + 1) + " 次失败，" + delay + "ms 后重试");
                 }
-                sleep(delay);
+                sleep(delay, spec, canceled);
                 continue;
             }
 
@@ -310,7 +323,7 @@ public class HttpDocumentHelper {
                         Log.d(TAG, "第 " + (attempt + 1) + " 次响应被 acceptor 拒绝，"
                                 + delay + "ms 后重试");
                     }
-                    sleep(delay);
+                    sleep(delay, spec, canceled);
                     continue;
                 }
                 throw new HttpException(HttpException.Kind.RESPONSE_REJECTED,
@@ -340,13 +353,37 @@ public class HttpDocumentHelper {
         }
     }
 
-    private static void sleep(long ms) throws HttpException {
-        try { Thread.sleep(ms); }
-        catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw new HttpException(HttpException.Kind.INTERRUPTED, "", "", -1, 1,
-                    "线程被中断", ie);
+    /**
+     * 退避等待。
+     * - canceled == null（同步路径）：直接 Thread.sleep，保持原语义
+     * - canceled != null（异步路径）：分段 sleep，期间检查取消标志，取消后立即抛出 CANCELED
+     */
+    private static void sleep(long ms, RequestSpec spec, AtomicBoolean canceled) throws HttpException {
+        if (canceled == null) {
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new HttpException(HttpException.Kind.INTERRUPTED,
+                        spec.getUrl(), spec.getMethod(), -1, 1, "线程被中断", ie);
+            }
+            return;
         }
+
+        long remaining = ms;
+        while (remaining > 0) {
+            if (canceled.get()) throw canceledException(spec);
+            long s = Math.min(CANCEL_CHECK_STEP_MS, remaining);
+            try {
+                Thread.sleep(s);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new HttpException(HttpException.Kind.INTERRUPTED,
+                        spec.getUrl(), spec.getMethod(), -1, 1, "线程被中断", ie);
+            }
+            remaining -= s;
+        }
+        if (canceled.get()) throw canceledException(spec);
     }
 
     private static HttpBackend effBackend(RequestSpec spec, GlobalConfig gc) {

@@ -96,7 +96,9 @@ public class RetryConfig {
     public long delayMs(int attempt) {
         long base = (long) (initialDelayMs * Math.pow(backoffMultiplier, attempt));
         if (base > maxDelayMs) base = maxDelayMs;
-        long jitter = ThreadLocalRandom.current().nextLong(0, Math.max(1, base / 5));
+        long jitterRange = base / 5;   // ±20%
+        if (jitterRange <= 0) return base;
+        long jitter = ThreadLocalRandom.current().nextLong(-jitterRange, jitterRange + 1);
         return base + jitter;
     }
 

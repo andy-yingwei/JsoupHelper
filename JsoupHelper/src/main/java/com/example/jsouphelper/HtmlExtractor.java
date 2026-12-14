@@ -214,9 +214,9 @@ public final class HtmlExtractor {
         if (root == null) return "";
         Element target = root;
         if (root instanceof Document doc) {
-            doc.body();
             target = doc.body();
         }
+        if (target == null) return "";
         Element clone = target.clone();
         clone.select("script, style, noscript").remove();
         return normalize(clone.text());
@@ -241,8 +241,7 @@ public final class HtmlExtractor {
         if (root == null) return Optional.empty();
         Elements els = root.select(css);
         if (els.isEmpty()) return Optional.empty();
-        Element el = els.last();
-        assert el != null;
+        Element el = Objects.requireNonNull(els.last());
         return el.hasAttr(attr) ? Optional.of(el.attr(attr)) : Optional.empty();
     }
 
@@ -481,12 +480,28 @@ public final class HtmlExtractor {
 
     // ==================== meta / script ====================
 
-    /** 按 meta 的 name 或 property 取 content（先 name 后 property） */
+    /**
+     * 按 meta 的 name 或 property 取 content（先 name 后 property）。
+     * 用属性值精确比对，不拼 CSS 选择器字符串，name/property 含特殊字符也安全。
+     */
     public static Optional<String> metaContent(Element root, String nameOrProperty) {
-        if (root == null) return Optional.empty();
-        Element el = root.selectFirst("meta[name=" + nameOrProperty + "]");
-        if (el == null) el = root.selectFirst("meta[property=" + nameOrProperty + "]");
-        return (el != null && el.hasAttr("content")) ? Optional.of(el.attr("content")) : Optional.empty();
+        if (root == null || nameOrProperty == null) return Optional.empty();
+        Element byName = null;
+        Element byProperty = null;
+        for (Element meta : root.select("meta")) {
+            if (byName == null && meta.hasAttr("name")
+                    && nameOrProperty.equals(meta.attr("name"))) {
+                byName = meta;
+            }
+            if (byProperty == null && meta.hasAttr("property")
+                    && nameOrProperty.equals(meta.attr("property"))) {
+                byProperty = meta;
+            }
+            if (byName != null && byProperty != null) break;
+        }
+        Element el = byName != null ? byName : byProperty;
+        return (el != null && el.hasAttr("content"))
+                ? Optional.of(el.attr("content")) : Optional.empty();
     }
 
     /** 取指定 script 标签的正文（data），用于 JSON-LD / 内联初始化数据 */
@@ -516,10 +531,13 @@ public final class HtmlExtractor {
 
     // ==================== 表单 ====================
 
-    /** 按控件 name 取表单字段值（支持 input[value] / textarea 正文 / select 选中项） */
+    /**
+     * 按控件 name 取表单字段值（支持 input[value] / textarea 正文 / select 选中项）。
+     * 用属性值精确比对，不拼 CSS 选择器字符串，name 含 "[]" 等特殊字符也安全。
+     */
     public static Optional<String> formValue(Element root, String name) {
-        if (root == null) return Optional.empty();
-        Element el = root.selectFirst("[name=" + name + "]");
+        if (root == null || name == null) return Optional.empty();
+        Element el = root.getElementsByAttributeValue("name", name).first();
         if (el == null) return Optional.empty();
         String tag = el.tagName();
         if ("textarea".equalsIgnoreCase(tag)) return Optional.of(el.text());

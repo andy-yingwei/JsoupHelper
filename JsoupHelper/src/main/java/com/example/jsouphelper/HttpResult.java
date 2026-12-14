@@ -2,6 +2,7 @@ package com.example.jsouphelper;
 
 import org.jsoup.nodes.Document;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -46,7 +47,14 @@ public class HttpResult {
     public Document getDocument() { return document; }
     public String getRawHtml() { return rawHtml; }
     public int getStatusCode() { return statusCode; }
-    public Map<String, List<String>> getHeaders() { return headers; }
+
+    /**
+     * 响应头（防御性浅拷贝：调用方修改 Map 结构不影响内部；value List 应视为只读）。
+     * headers 为 null 时返回 null，保持原有语义。
+     */
+    public Map<String, List<String>> getHeaders() {
+        return headers != null ? new LinkedHashMap<>(headers) : null;
+    }
 
     /** 跟随重定向后的最终 URL（向后兼容：与旧版 getUrl() 语义一致） */
     public String getUrl() { return finalUrl; }

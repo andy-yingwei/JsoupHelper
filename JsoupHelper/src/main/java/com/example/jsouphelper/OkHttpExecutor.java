@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
@@ -237,9 +238,17 @@ public class OkHttpExecutor {
         return s.length() <= n ? s : s.substring(0, n) + "...";
     }
 
+    /**
+     * 回调分发：优先交给业务 Executor。
+     * 若 Executor 拒绝（RejectedExecutionException），在调用线程直接执行以兜底不丢回调。
+     */
     private static void dispatch(Executor exec, Runnable r) {
-        if (exec == null) r.run();
-        else exec.execute(r);
+        if (exec == null) { r.run(); return; }
+        try {
+            exec.execute(r);
+        } catch (RejectedExecutionException e) {
+            r.run();
+        }
     }
 
     private static Cancelable noopCancelable() {
