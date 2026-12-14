@@ -29,7 +29,7 @@ android {
     publishing {
         singleVariant("release") {
             withSourcesJar()
-            withJavadocJar()
+            //withJavadocJar()
         }
     }
 }
@@ -58,7 +58,7 @@ afterEvaluate {
 
                 groupId = 'com.github.andy-yingwei'
                 artifactId = 'JsoupHelper'
-                version = 'v3.0.3'
+                version = 'v3.0.4'
             }
         }
     }

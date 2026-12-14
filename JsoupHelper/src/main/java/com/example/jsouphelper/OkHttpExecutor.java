@@ -2,6 +2,8 @@ package com.example.jsouphelper;
 
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -107,7 +109,7 @@ public class OkHttpExecutor {
 
         call.enqueue(new okhttp3.Callback() {
             @Override
-            public void onFailure(Call c, IOException e) {
+            public void onFailure(@NonNull Call c, @NonNull IOException e) {
                 // 主动取消触发的 IOException，包成 CANCELED 且不再回调
                 if (c.isCanceled()) {
                     if (config.isDebug()) Log.d(TAG, "async canceled: " + spec.getUrl());
@@ -122,7 +124,7 @@ public class OkHttpExecutor {
             }
 
             @Override
-            public void onResponse(Call c, okhttp3.Response resp) {
+            public void onResponse(@NonNull Call c, @NonNull okhttp3.Response resp) {
                 try {
                     int code = resp.code();
                     Map<String, List<String>> hdrs = toMultiMap(resp.headers());
@@ -187,7 +189,16 @@ public class OkHttpExecutor {
         return b.build();
     }
 
-    /** Header 合并：UA → 指纹 → 配置级 customHeaders → 业务单次 headers，后写覆盖前写，过滤 null */
+    /**
+     * Header 合并：UA → 指纹 → 配置级 customHeaders → 业务单次 headers，后写覆盖前写，过滤 null。
+
+     * 最后强制剔除 Accept-Encoding 与 Connection（大小写不敏感）：
+     * - Accept-Encoding 一旦出现在请求头，OkHttp 的 BridgeInterceptor 会把 transparentGzip 置 false，
+     *   响应不再自动解压，body() 拿到的是压缩字节，Jsoup.parse 会得到乱码；
+     * - Connection 在 HTTP/2 下属于非法伪头，OkHttp 会静默剥离，但没必要发；
+     *   在 HTTP/1.1 下 OkHttp 也会自行补上合适的值。
+     * 这两个头统一交给底层客户端管理。
+     */
     private Map<String, String> mergeHeaders(RequestConfig rc, Map<String, String> bizHeaders) {
         Map<String, String> out = new LinkedHashMap<>();
 
@@ -211,7 +222,17 @@ public class OkHttpExecutor {
                 }
             }
         }
+
+        // 压缩协商与连接管理交还 OkHttp（大小写不敏感，防止业务层用小写绕过）
+        removeHeaderIgnoreCase(out, "Accept-Encoding");
+        removeHeaderIgnoreCase(out, "Connection");
+
         return out;
+    }
+
+    /** 大小写不敏感地移除指定 Header。HTTP 头名大小写不敏感，Map.remove(key) 会漏删 */
+    private static void removeHeaderIgnoreCase(Map<String, String> map, String name) {
+        map.keySet().removeIf(k -> k != null && k.equalsIgnoreCase(name));
     }
 
     /** 派生带 CookieJar 的轻量 client，并应用本次请求的 timeout */

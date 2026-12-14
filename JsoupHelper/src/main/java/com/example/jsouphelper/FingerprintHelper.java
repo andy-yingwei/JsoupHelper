@@ -13,6 +13,10 @@ import java.util.Set;
  * 1) 根据设备类型生成伪装浏览器的 Header（DESKTOP / MOBILE）
  * 2) 按优先级解析最终 User-Agent（用户设置 > API 库标识 > 指纹池 > 库标识）
  * 3) 维护桌面 / 移动 UA 池
+
+ * 注意：指纹头不包含 Accept-Encoding 与 Connection。
+ * - Accept-Encoding 交给底层客户端自动协商（OkHttp / HttpURLConnection 会自动加 gzip 并解压）
+ * - Connection 由底层客户端自行管理（HTTP/2 下为非法头）
  */
 public final class FingerprintHelper {
 
@@ -31,9 +35,7 @@ public final class FingerprintHelper {
         ALLOWED_HEADERS.add("User-Agent");
         ALLOWED_HEADERS.add("Accept");
         ALLOWED_HEADERS.add("Accept-Language");
-        ALLOWED_HEADERS.add("Accept-Encoding");
         ALLOWED_HEADERS.add("Cache-Control");
-        ALLOWED_HEADERS.add("Connection");
         ALLOWED_HEADERS.add("Upgrade-Insecure-Requests");
     }
 
@@ -87,16 +89,13 @@ public final class FingerprintHelper {
                 headers.put("Accept",
                         "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
                 headers.put("Accept-Language", "zh-CN,zh;q=0.9");
-                headers.put("Accept-Encoding", "gzip, deflate, br");
                 headers.put("Cache-Control", "max-age=0");
-                headers.put("Connection", "keep-alive");
                 break;
 
             case MOBILE:
                 headers.put("Accept",
                         "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
                 headers.put("Accept-Language", "zh-CN,zh;q=0.9");
-                headers.put("Accept-Encoding", "gzip, deflate");
                 headers.put("Cache-Control", "no-cache");
                 break;
 

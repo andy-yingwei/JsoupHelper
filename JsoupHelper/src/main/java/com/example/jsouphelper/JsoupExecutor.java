@@ -49,9 +49,14 @@ public class JsoupExecutor {
             if (spec.isPost() && spec.hasJsonBody()) {
                 boolean hasCt = false;
                 for (String k : merged.keySet()) {
-                    if (k != null && k.equalsIgnoreCase("Content-Type")) { hasCt = true; break; }
+                    if (k != null && k.equalsIgnoreCase("Content-Type")) {
+                        hasCt = true;
+                        break;
+                    }
                 }
-                if (!hasCt) merged.put("Content-Type", "application/json; charset=utf-8");
+                if (!hasCt) {
+                    merged.put("Content-Type", "application/json; charset=utf-8");
+                }
             }
             conn.headers(merged);
 
@@ -89,17 +94,18 @@ public class JsoupExecutor {
             long cost = System.currentTimeMillis() - start;
             String body = raw.body();
             // raw.url() 返回跟随 redirect 后的最终 URL
-            String finalUrl = raw.url() != null ? raw.url().toString() : spec.getUrl();
+            String finalUrl = raw.url().toString();
             Document doc = raw.parse();
             Map<String, List<String>> hdrs = new LinkedHashMap<>(raw.multiHeaders());
 
             if (spec.getCookies() != null) {
                 try {
                     Map<String, String> setCookies = raw.cookies();
-                    if (setCookies != null && !setCookies.isEmpty()) {
+                    if (!setCookies.isEmpty()) {
                         spec.getCookies().putAll(setCookies);
                     }
-                } catch (UnsupportedOperationException ignored) { }
+                } catch (UnsupportedOperationException ignored) {
+                }
             }
 
             if (config.isDebug()) {
@@ -125,20 +131,23 @@ public class JsoupExecutor {
         }
     }
 
-    /** Header 合并：与 OkHttpExecutor.mergeHeaders 完全一致，过滤 null */
+    /**
+     * Header 合并：与 OkHttpExecutor.mergeHeaders 完全一致，过滤 null。
+
+     * 最后强制剔除 Accept-Encoding 与 Connection（大小写不敏感）：
+     * - Accept-Encoding 一旦出现在请求头，HttpURLConnection 会关闭自动解压，
+     *   body() 拿到的是压缩字节，Jsoup.parse 会得到乱码；
+     * - Connection 属于 HttpURLConnection 的受限头，设置后会被静默忽略，
+     *   不如直接剔除，交给底层自行管理。
+     */
     private Map<String, String> mergeHeaders(RequestConfig rc, Map<String, String> bizHeaders) {
         Map<String, String> out = new LinkedHashMap<>();
 
         out.put("User-Agent", FingerprintHelper.resolveUserAgent(rc));
 
         if (rc.isEnableFingerprint() && rc.getDeviceType() != RequestConfig.DeviceType.API) {
-            Map<String, String> fp = FingerprintHelper.generateFingerprintHeaders(rc.getDeviceType());
-            // 防御：Jsoup 不支持 br/zstd 解压，指纹给的 Accept-Encoding 要降级
-            String fpAe = fp.get("Accept-Encoding");
-            if (fpAe != null && (fpAe.contains("br") || fpAe.contains("zstd"))) {
-                fp.put("Accept-Encoding", "gzip, deflate");
-            }
-            FingerprintHelper.applyHeaders(out, fp);
+            FingerprintHelper.applyHeaders(out,
+                    FingerprintHelper.generateFingerprintHeaders(rc.getDeviceType()));
         }
 
         for (Map.Entry<String, String> e : rc.getCustomHeaders().entrySet()) {
@@ -154,6 +163,16 @@ public class JsoupExecutor {
                 }
             }
         }
+
+        // 压缩协商与连接管理交还 HttpURLConnection（大小写不敏感）
+        removeHeaderIgnoreCase(out, "Accept-Encoding");
+        removeHeaderIgnoreCase(out, "Connection");
+
         return out;
+    }
+
+    /** 大小写不敏感地移除指定 Header。HTTP 头名大小写不敏感，Map.remove(key) 会漏删 */
+    private static void removeHeaderIgnoreCase(Map<String, String> map, String name) {
+        map.keySet().removeIf(k -> k != null && k.equalsIgnoreCase(name));
     }
 }
