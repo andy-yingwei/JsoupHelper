@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
  * 返回值语义：
  * - Optional<T> 表示"可能不存在"：找不到返回 Optional.empty()
  * - List<T>     表示"所有匹配项"：找不到返回空 List（不是 null）
+ * - 带 defaultValue 的重载：找不到返回 defaultValue，不返回 null
 
  * attr 系列特殊处理：
  * - 属性不存在 → Optional.empty()
@@ -41,12 +42,16 @@ import java.util.regex.Pattern;
  *   textFirst(root, css)              → Optional<String>  第一个匹配元素的文本
  *   textFirst(root, css, def)         → String            第一个匹配元素的文本，无则返回默认值
  *   textLast(root, css)               → Optional<String>  最后一个匹配元素的文本
+ *   textLast(root, css, def)          → String            同上，无则返回默认值★
  *   textAt(root, css, i)              → Optional<String>  第 i 个（0 开始）匹配元素的文本
+ *   textAt(root, css, i, def)         → String            同上，越界返回默认值★
  *   textList(root, css)               → List<String>      所有匹配元素的文本
  *   textJoined(root, css, sep)        → String            所有文本用 sep 拼接
  *   textNormFirst(root, css)          → Optional<String>  第一个文本（空白归一化）
+ *   textNormFirst(root, css, def)     → String            同上，无则返回默认值★
  *   textNormList(root, css)           → List<String>      所有文本（每项空白归一化）★
  *   textOwnFirst(root, css)           → Optional<String>  第一个元素的"自身文本"（不含子元素文本）★
+ *   textOwnFirst(root, css, def)      → String            同上，无则返回默认值★
  *   textOwnList(root, css)            → List<String>      所有元素的"自身文本"★
  *   textNonEmptyList(root, css)       → List<String>      所有非空文本（跳过空白项）★
  *   textClean(el)                     → String            干净可读文本（去 script/style/noscript）
@@ -55,24 +60,36 @@ import java.util.regex.Pattern;
  *   attrFirst(root, css, attr)        → Optional<String>  第一个匹配元素的 attr 值
  *   attrFirst(root, css, attr, def)   → String            同上，无则返回默认值
  *   attrLast(root, css, attr)         → Optional<String>  最后一个匹配元素的 attr 值
+ *   attrLast(root, css, attr, def)    → String            同上，无则返回默认值★
  *   attrAt(root, css, attr, i)        → Optional<String>  第 i 个匹配元素的 attr 值
+ *   attrAt(root, css, attr, i, def)   → String            同上，越界返回默认值★
  *   attrList(root, css, attr)         → List<String>      所有匹配元素的 attr 值（含空串）
  *   attrNonEmptyList(root, css, attr) → List<String>      所有非空 attr 值（跳过空串）★
  *   absUrlFirst(root, css, attr)      → Optional<String>  第一个匹配元素的 attr 绝对 URL
+ *   absUrlFirst(root, css, attr, def) → String            同上，无则返回默认值★
  *   absUrlList(root, css, attr)       → List<String>      所有匹配元素的 attr 绝对 URL
 
  * 【元素提取】
  *   elementFirst(root, css)           → Optional<Element> 第一个匹配的元素
  *   elementFirst(root, css, def)      → Element           同上，无则返回默认值
  *   elementLast(root, css)            → Optional<Element> 最后一个匹配的元素
+ *   elementLast(root, css, def)       → Element           同上，无则返回默认值★
  *   elementAt(root, css, i)           → Optional<Element> 第 i 个匹配的元素
+ *   elementAt(root, css, i, def)      → Element           同上，无则返回默认值★
  *   elements(root, css)               → List<Element>     所有匹配的元素
+ *   elements(root, css, def)          → Elements          同上，root 为 null 时返回默认值★
  *   parent(el)                        → Optional<Element> 父节点
+ *   parent(el, def)                   → Element           同上，无则返回默认值★
  *   nextSibling(el)                   → Optional<Element> 下一个同级元素
+ *   nextSibling(el, def)              → Element           同上，无则返回默认值★
  *   prevSibling(el)                   → Optional<Element> 上一个同级元素
+ *   prevSibling(el, def)              → Element           同上，无则返回默认值★
  *   children(el)                      → List<Element>     直接子元素列表（不含更深后代）★
+ *   children(el, def)                 → Elements          同上，el 为 null 时返回默认值★
  *   childAt(el, i)                    → Optional<Element> 第 i 个直接子元素★
+ *   childAt(el, i, def)               → Elements          同上，越界返回默认值（单元素包装）★
  *   siblings(el)                      → List<Element>     所有同级元素（不含自身）★
+ *   siblings(el, def)                 → Elements          同上，el 为 null 时返回默认值★
  *   indexOf(el)                       → int               el 在其父节点子元素中的索引（0 开始）★
 
  * 【存在性 / 判断】
@@ -132,11 +149,21 @@ public final class HtmlExtractor {
         return els.isEmpty() ? Optional.empty() : Optional.of(Objects.requireNonNull(els.last()).text());
     }
 
+    /** 取最后一个匹配元素的文本；没匹配返回 defaultValue */
+    public static String textLast(Element root, String css, String defaultValue) {
+        return textLast(root, css).orElse(defaultValue);
+    }
+
     /** 取第 index 个（0 开始）匹配元素的文本；越界返回 empty */
     public static Optional<String> textAt(Element root, String css, int index) {
         if (root == null || index < 0) return Optional.empty();
         Elements els = root.select(css);
         return index < els.size() ? Optional.of(els.get(index).text()) : Optional.empty();
+    }
+
+    /** 取第 index 个（0 开始）匹配元素的文本；越界返回 defaultValue */
+    public static String textAt(Element root, String css, int index, String defaultValue) {
+        return textAt(root, css, index).orElse(defaultValue);
     }
 
     /** 取所有匹配元素的文本列表（无匹配返回空 List） */
@@ -156,6 +183,11 @@ public final class HtmlExtractor {
     /** 取第一个匹配元素的文本并做空白归一化（连续空白折叠成一个空格，首尾 trim） */
     public static Optional<String> textNormFirst(Element root, String css) {
         return textFirst(root, css).map(HtmlExtractor::normalize);
+    }
+
+    /** 取第一个匹配元素的文本并做空白归一化；没匹配返回 defaultValue */
+    public static String textNormFirst(Element root, String css, String defaultValue) {
+        return textNormFirst(root, css).orElse(defaultValue);
     }
 
     /**
@@ -178,6 +210,11 @@ public final class HtmlExtractor {
         if (root == null) return Optional.empty();
         Element el = root.selectFirst(css);
         return el != null ? Optional.of(el.ownText()) : Optional.empty();
+    }
+
+    /** 取第一个匹配元素的"自身文本"；没匹配返回 defaultValue */
+    public static String textOwnFirst(Element root, String css, String defaultValue) {
+        return textOwnFirst(root, css).orElse(defaultValue);
     }
 
     /** 取所有匹配元素的"自身文本"列表（不含子元素文本） */
@@ -245,6 +282,11 @@ public final class HtmlExtractor {
         return el.hasAttr(attr) ? Optional.of(el.attr(attr)) : Optional.empty();
     }
 
+    /** 取最后一个匹配元素指定属性；没有匹配或属性不存在时返回 defaultValue */
+    public static String attrLast(Element root, String css, String attr, String defaultValue) {
+        return attrLast(root, css, attr).orElse(defaultValue);
+    }
+
     /** 取第 index 个（0 开始）匹配元素指定属性的值 */
     public static Optional<String> attrAt(Element root, String css, String attr, int index) {
         if (root == null || index < 0) return Optional.empty();
@@ -252,6 +294,11 @@ public final class HtmlExtractor {
         if (index >= els.size()) return Optional.empty();
         Element el = els.get(index);
         return el.hasAttr(attr) ? Optional.of(el.attr(attr)) : Optional.empty();
+    }
+
+    /** 取第 index 个（0 开始）匹配元素指定属性；越界或属性不存在时返回 defaultValue */
+    public static String attrAt(Element root, String css, String attr, int index, String defaultValue) {
+        return attrAt(root, css, attr, index).orElse(defaultValue);
     }
 
     /** 取所有匹配元素指定属性的值（只收集属性存在的元素，可能含空串） */
@@ -288,6 +335,11 @@ public final class HtmlExtractor {
         return Optional.of(abs.isEmpty() ? el.attr(attr) : abs);
     }
 
+    /** 取第一个匹配元素指定属性的"绝对 URL"；没匹配或属性不存在时返回 defaultValue */
+    public static String absUrlFirst(Element root, String css, String attr, String defaultValue) {
+        return absUrlFirst(root, css, attr).orElse(defaultValue);
+    }
+
     /** 取所有匹配元素指定属性的绝对 URL 列表 */
     public static List<String> absUrlList(Element root, String css, String attr) {
         if (root == null) return Collections.emptyList();
@@ -321,11 +373,21 @@ public final class HtmlExtractor {
         return els.isEmpty() ? Optional.empty() : Optional.ofNullable(els.last());
     }
 
+    /** 取最后一个匹配的元素对象；没匹配返回 defaultValue（可为 null） */
+    public static Element elementLast(Element root, String css, Element defaultValue) {
+        return elementLast(root, css).orElse(defaultValue);
+    }
+
     /** 取第 index 个（0 开始）匹配的元素对象 */
     public static Optional<Element> elementAt(Element root, String css, int index) {
         if (root == null || index < 0) return Optional.empty();
         Elements els = root.select(css);
         return index < els.size() ? Optional.of(els.get(index)) : Optional.empty();
+    }
+
+    /** 取第 index 个（0 开始）匹配的元素对象；越界返回 defaultValue（可为 null） */
+    public static Element elementAt(Element root, String css, int index, Element defaultValue) {
+        return elementAt(root, css, index).orElse(defaultValue);
     }
 
     /** 取所有匹配的元素对象列表 */
@@ -334,10 +396,21 @@ public final class HtmlExtractor {
         return new ArrayList<>(root.select(css));
     }
 
+    /** 取所有匹配的元素对象（直接返回 Jsoup 的 Elements，方便链式 .first() / .select() 等）；root 为 null 时返回 defaultValue */
+    public static Elements elements(Element root, String css, Elements defaultValue) {
+        if (root == null) return defaultValue;
+        return root.select(css);
+    }
+
     /** 取指定元素的父节点 */
     public static Optional<Element> parent(Element el) {
         if (el == null) return Optional.empty();
         return Optional.ofNullable(el.parent());
+    }
+
+    /** 取指定元素的父节点；无则返回 defaultValue */
+    public static Element parent(Element el, Element defaultValue) {
+        return parent(el).orElse(defaultValue);
     }
 
     /** 取指定元素的下一个同级元素 */
@@ -346,16 +419,32 @@ public final class HtmlExtractor {
         return Optional.ofNullable(el.nextElementSibling());
     }
 
+    /** 取指定元素的下一个同级元素；无则返回 defaultValue */
+    public static Element nextSibling(Element el, Element defaultValue) {
+        return nextSibling(el).orElse(defaultValue);
+    }
+
     /** 取指定元素的上一个同级元素 */
     public static Optional<Element> prevSibling(Element el) {
         if (el == null) return Optional.empty();
         return Optional.ofNullable(el.previousElementSibling());
     }
 
+    /** 取指定元素的上一个同级元素；无则返回 defaultValue */
+    public static Element prevSibling(Element el, Element defaultValue) {
+        return prevSibling(el).orElse(defaultValue);
+    }
+
     /** 取某元素的所有直接子元素（不递归更深后代） */
     public static List<Element> children(Element el) {
         if (el == null) return Collections.emptyList();
         return new ArrayList<>(el.children());
+    }
+
+    /** 取某元素的所有直接子元素（直接返回 Jsoup 的 Elements）；el 为 null 时返回 defaultValue */
+    public static Elements children(Element el, Elements defaultValue) {
+        if (el == null) return defaultValue;
+        return el.children();
     }
 
     /** 取某元素的第 index 个（0 开始）直接子元素；越界返回 empty */
@@ -365,10 +454,29 @@ public final class HtmlExtractor {
         return index < kids.size() ? Optional.of(kids.get(index)) : Optional.empty();
     }
 
+    /**
+     * 取某元素的第 index 个（0 开始）直接子元素，包装成单元素 Elements 返回。
+     * 越界 / el 为 null / index < 0 时返回 defaultValue。
+     */
+    public static Elements childAt(Element el, int index, Elements defaultValue) {
+        if (el == null || index < 0) return defaultValue;
+        Elements kids = el.children();
+        if (index >= kids.size()) return defaultValue;
+        Elements single = new Elements(1);
+        single.add(kids.get(index));
+        return single;
+    }
+
     /** 取某元素的所有同级元素（不含自身）；无同级时返回空 List */
     public static List<Element> siblings(Element el) {
         if (el == null) return Collections.emptyList();
         return new ArrayList<>(el.siblingElements());
+    }
+
+    /** 取某元素的所有同级元素（直接返回 Jsoup 的 Elements，不含自身）；el 为 null 时返回 defaultValue */
+    public static Elements siblings(Element el, Elements defaultValue) {
+        if (el == null) return defaultValue;
+        return el.siblingElements();
     }
 
     /**
